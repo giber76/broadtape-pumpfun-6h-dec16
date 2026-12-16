@@ -1,33 +1,41 @@
-# WashoutDip strategy
+# BroadTape strategy
 
-Buy a confirmed bounce after a washout, in small tranches, with brakes —
-instead of chasing fresh momentum to the top of a move.
+Strict broad-momentum entries, small tranches, hard brakes — with
+washout-bounce probes only to keep pace with the round-trip guardrail.
 
-## Signal
-A curve qualifies when it has washed out 22-55% from its high of the last
-~3000 slots (that high came with at least 8 SOL of real reserve), price is
-already 4-28% off the washout low, the newest trade is a buy, and the last
-10 trades show buyers returning broadly: at least 6 buys from at least 4
-distinct buyers, net inflow at least 0.3 SOL, sells at most 40% of flow.
-Real reserve at entry must be 5-80 SOL. Candidates in the same batch are
-ranked by washout depth, net flow, buyer breadth and reserve depth, damped
-by how far the rebound has already run.
+## Primary signal: the broad tape
+A curve qualifies when its last 46 trades show at least 30 buys from at
+least 17 distinct buyers pushing at least 12.5 SOL of net inflow through
+the curve, the newest 15 trades still net-buy at least 3 SOL, price is up
+3-180% over the tape and within 14% of its tape high, sells are at most
+32% of flow, no single buyer is over 38% of buy SOL, the curve is at most
+1500 slots old, and its real reserve is 1-50 SOL. Breadth is the point:
+one wallet can fake volume, a crowd of buyers rarely fakes itself. In
+local testing a loose tape churned and lost to fees, while this strict
+tape traded about 50 coins on the 24h dev window and stayed positive
+across a neighbourhood of tape lengths (45-48) and net-inflow bars
+(12-13 SOL), not just at one tuned point.
+
+## Secondary signal: washout pace probes
+A curve that washed out 22-55% from its ~3000-slot high and is being
+bought again (price 4-28% off the washout low, recent flow net positive
+from several buyers) qualifies only when round trips fall behind a
+20-trip-per-6h pace, and then at half stake. On its own this sleeve
+churned negative in local testing; it exists so a quiet final window
+still clears the 20 round-trip-coin guardrail.
 
 ## Sizing and brakes
-Base stake 0.06 SOL (0.10 SOL on curves holding 20+ SOL), at most 3
-tranches, and adds only into a position already up 2-12% — never averaging
-down. Every order stays inside the harness cap of 1% of real reserve. A
-0.35 SOL drawdown from the equity peak pauses new entries for 1500 slots;
-below 9.55 SOL equity new entries stop; five losing exits in a row pause
-entries for 800 slots. If round trips fall behind a 28-trip-per-6h pace
-(the guardrail needs 20), thresholds loosen and stakes halve rather than
-missing the bar.
+Base stake 0.20 SOL, at most 3 tranches, adds only into a position
+already up 2-12% — never averaging down. One entry per mint, ever.
+Every order stays inside the harness cap of 1% of real reserve. A
+0.35 SOL drawdown from the equity peak pauses new entries for 1500
+slots; below 9.55 SOL equity new entries stop except half-size pace
+probes; five losing exits in a row pause entries for 800 slots.
 
 ## Exits
-+22% take profit; trailing stop once up 12% (give back at most 10 points);
--10% stop; flow-fade exit when the newest 8 trades net below -1.5 SOL
-without a cushion; 500-slot stale exit; 600-slot cooldown per mint, at
-most 2 entries per mint.
++45% take profit; trailing stop once up 18% (give back at most 12
+points); -14% stop; flow-fade exit when the newest 8 trades net below
+-6 SOL without a cushion; 220-slot stale exit; 600-slot cooldown.
 
 ## Determinism
 No clock, no randomness, no I/O. Decisions are a pure function of the

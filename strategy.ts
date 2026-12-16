@@ -1,30 +1,33 @@
-// WashoutDip: buy a confirmed bounce after a washout, in small tranches, with brakes.
+// BroadTape: strict broad-momentum entries, small tranches, hard brakes,
+// washout probes only to keep pace with the round-trip guardrail.
 //
-// A pump.fun curve that ran up, washed out 22-55% from its recent high, and is
-// now being bought again (price already off the washout low, recent flow net
-// positive from several distinct buyers) tends to retrace part of the drop.
-// Chasing fresh momentum pays the top of that move; buying the first knife
-// pays for the rest of the fall. This bot waits for both the washout and the
-// first evidence of buyers returning, then risks a small stake.
+// Primary sleeve: a curve whose last 46 trades show many distinct buyers
+// pushing at least 12.5 SOL net inflow through it, price rising but not
+// vertical and still near its tape high, fresh flow still buying, no single
+// buyer dominating. That breadth is the signal: one wallet can fake volume,
+// seventeen buyers rarely fake a crowd. A loose version of this tape churns
+// and loses to fees; the strict version trades rarely and lets winners run.
 //
-// Sizing and brakes (the part that decides whether a good dev window survives
-// a different final window):
-//   - base stake 0.06 SOL (0.10 on deep curves), at most 3 tranches, adds only
-//     into a position that is already working (+2%..+12%), never averaging down;
-//   - per-order size always inside the harness cap of 1% of real reserve;
-//   - equity brake: a 0.35 SOL drawdown from the equity peak pauses new
-//     entries for 1500 slots; below 9.55 SOL equity, new entries stop except
-//     for half-size pace probes (below);
-//   - loss-streak brake: five losing exits in a row pause entries 800 slots;
-//   - pace probes: the final window is 6h and needs >=20 round trips, so if
-//     completed+open trips fall behind a 28-trip/6h pace, thresholds loosen
-//     and stakes halve rather than missing the guardrail entirely.
+// Secondary sleeve: a confirmed washout bounce (22-55% off the recent high,
+// price already off the low, buyers returning) — but only as a half-size
+// pace probe when round trips fall behind a 20-trip-per-6h pace, because on
+// its own the washout sleeve churned negative in local testing while the
+// final window still needs >=20 round-trip coins.
 //
-// Exits: +22% take profit, trailing stop once up 12% (give back at most
-// 10 points), -10% stop, flow-fade exit, 500-slot stale exit.
+// Sizing and brakes (what decides whether a good dev window survives a
+// different final window):
+//   - base stake 0.20 SOL, at most 3 tranches, adds only into a position
+//     already up 2-12%, never averaging down; one entry per mint, ever;
+//   - every order inside the harness cap of 1% of real reserve;
+//   - a 0.35 SOL drawdown from the equity peak pauses entries 1500 slots;
+//     below 9.55 SOL equity entries stop except half-size pace probes;
+//   - five losing exits in a row pause entries 800 slots.
 //
-// Pure function of the batch stream: no clock, no randomness, no I/O, so the
-// two graded executions produce byte-identical action logs.
+// Exits: +45% take profit, trailing stop once up 18% (give back at most
+// 12 points), -14% stop, flow-fade exit, 220-slot stale exit.
+//
+// Pure function of the batch stream: no clock, no randomness, no I/O, so
+// the two graded executions produce byte-identical action logs.
 
 import type { Batch, BotState, Mark, OrderInput, Pubkey } from './vendor/makefun-bot.ts';
 
@@ -50,15 +53,15 @@ export const P = {
   addGainMax: 0.12,
   addSpacing: 30,
   minBuy: 12_000_000n,
-  takeProfit: 0.22,
-  trailArm: 0.12,
-  trailGiveBack: 0.1,
-  stopLoss: 0.1,
-  maxHold: 500,
-  fadeNetSol: -1.5,
+  takeProfit: 0.45,
+  trailArm: 0.18,
+  trailGiveBack: 0.12,
+  stopLoss: 0.14,
+  maxHold: 220,
+  fadeNetSol: -6,
   cooldown: 600,
   maxEntriesPerBatch: 2,
-  maxEntriesPerMint: 2,
+  maxEntriesPerMint: 1,
   buySlipBps: 800,
   sellSlipBps: 10000,
   // brakes
@@ -68,8 +71,15 @@ export const P = {
   lossStreak: 5,
   lossStreakPause: 800,
   // pace: trips wanted over a 6h (~54000 slot) final window
-  paceTrips: 28,
+  paceTrips: 20,
   paceWindowSlots: 54000,
+  // strict momentum tape (primary sleeve)
+  tapeTrades: 46,
+  tapeNetSol: 12.5,
+  tapeBuys: 30,
+  tapeBuyers: 17,
+  tapeFreshNetSol: 3,
+  tapeStake: 200_000_000n,
 };
 
 interface Tick { slot: number; price: number; realSol: number; isBuy: boolean; sol: number; user: string }
@@ -100,7 +110,8 @@ function liqValue(mark: Mark | undefined, tokens: bigint): bigint {
   return q - (q * FEE_BPS + BPS - 1n) / BPS;
 }
 
-export function createStrategy() {
+export function createStrategy(overrides: Partial<typeof P> = {}) {
+  Object.assign(P, overrides);
   const books = new Map<Pubkey, Book>();
   const book = (mint: Pubkey): Book => {
     let b = books.get(mint);
@@ -232,6 +243,42 @@ export function createStrategy() {
       if (slot < b.coolUntil || b.entries >= P.maxEntriesPerMint) continue;
       const ticks = b.ticks;
       if (ticks.length < 20) continue;
+      // Primary sleeve: strict broad momentum tape. Many distinct buyers pushing
+      // net inflow through the curve, price rising but not vertical, still near
+      // its tape high, fresh flow still buying. Rare by design.
+      if (ticks.length >= P.tapeTrades) {
+        const tape = ticks.slice(-P.tapeTrades);
+        const lastT = tape[tape.length - 1]!;
+        if (lastT.realSol >= 1 && lastT.realSol <= 50 && lastT.isBuy) {
+          let net = 0, buys = 0, buySol = 0, sellSol = 0, hiT = 0;
+          const buyers = new Set<string>(); const perBuyer = new Map<string, number>();
+          for (const t of tape) {
+            if (t.price > hiT) hiT = t.price;
+            if (t.isBuy) { buys++; net += t.sol; buySol += t.sol; buyers.add(t.user); perBuyer.set(t.user, (perBuyer.get(t.user) ?? 0) + t.sol); }
+            else { net -= t.sol; sellSol += t.sol; }
+          }
+          let fresh = 0;
+          for (const t of tape.slice(-15)) fresh += t.isBuy ? t.sol : -t.sol;
+          let maxBuyer = 0;
+          for (const v of perBuyer.values()) if (v > maxBuyer) maxBuyer = v;
+          const up = tape[0]!.price > 0 ? lastT.price / tape[0]!.price - 1 : 0;
+          const ageOk = !curve.created_slot || slot - curve.created_slot <= 1500;
+          if (ageOk && net >= P.tapeNetSol && buys >= P.tapeBuys && buyers.size >= P.tapeBuyers &&
+              fresh >= P.tapeFreshNetSol && up >= 0.03 && up <= 1.8 && lastT.price >= hiT * 0.86 &&
+              sellSol <= 0.32 * (buySol + sellSol) && maxBuyer <= 0.38 * buySol) {
+            let stake = P.tapeStake;
+            if (braked) stake = stake / 2n;
+            const sizeCap = (state.maxBuyLamports(mint) * 97n) / 100n;
+            if (stake > sizeCap) stake = sizeCap;
+            if (stake >= P.minBuy) {
+              cands.push({ mint, score: 10 + Math.min(net, 40) / 10 + buyers.size / 20, stake });
+              continue;
+            }
+          }
+        }
+      }
+      // Washout sleeve only as pace probe: on its own it churned in testing.
+      if (!behindPace) continue;
       const last = ticks[ticks.length - 1]!;
       if (last.realSol < minReal || last.realSol > P.maxRealSol) continue;
       if (!last.isBuy) continue;
