@@ -16,12 +16,14 @@
 //
 // Sizing and brakes (what decides whether a good dev window survives a
 // different final window):
-//   - base stake 0.20 SOL, at most 3 tranches, adds only into a position
+//   - base stake 0.08 SOL, at most 2 tranches, adds only into a position
 //     already up 2-12%, never averaging down; one entry per mint, ever;
 //   - every order inside the harness cap of 1% of real reserve;
-//   - a 0.35 SOL drawdown from the equity peak pauses entries 1500 slots;
-//     below 9.55 SOL equity entries stop except half-size pace probes;
-//   - five losing exits in a row pause entries 800 slots.
+//   - a 0.12 SOL drawdown from the equity peak pauses entries 1500 slots;
+//     below 9.88 SOL equity entries stop except half-size pace probes;
+//   - three losing exits in a row pause entries 800 slots;
+//   - profit lock: once equity peaked at 10.06 SOL, giving back 0.03
+//     (or reaching 10.15) locks in gains, pace probes only after that.
 //
 // Exits: +45% take profit, trailing stop once up 18% (give back at most
 // 12 points), -14% stop, flow-fade exit, 220-slot stale exit.
@@ -48,7 +50,7 @@ export const P = {
   baseStake: 60_000_000n, // 0.06 SOL
   strongStake: 100_000_000n, // 0.10 SOL when real reserve >= strongRealSol
   strongRealSol: 20,
-  maxTranches: 3,
+  maxTranches: 2,
   addGainMin: 0.02,
   addGainMax: 0.12,
   addSpacing: 30,
@@ -65,11 +67,14 @@ export const P = {
   buySlipBps: 800,
   sellSlipBps: 10000,
   // brakes
-  ddBrakeSol: 0.35,
+  ddBrakeSol: 0.12,
   ddBrakePause: 1500,
-  equityFloorSol: 9.55,
-  lossStreak: 5,
+  equityFloorSol: 9.88,
+  lossStreak: 3,
   lossStreakPause: 800,
+  lockPeakSol: 10.06, // once equity peaked here, giving back lockGiveBack locks in gains
+  lockGiveBackSol: 0.03,
+  lockHardSol: 10.15,
   // pace: trips wanted over a 6h (~54000 slot) final window
   paceTrips: 20,
   paceWindowSlots: 54000,
@@ -79,7 +84,7 @@ export const P = {
   tapeBuys: 30,
   tapeBuyers: 17,
   tapeFreshNetSol: 3,
-  tapeStake: 200_000_000n,
+  tapeStake: 80_000_000n,
 };
 
 interface Tick { slot: number; price: number; realSol: number; isBuy: boolean; sol: number; user: string }
@@ -124,6 +129,7 @@ export function createStrategy(overrides: Partial<typeof P> = {}) {
   let startSlot = -1;
   let peakEquity = 10;
   let pauseUntil = -1;
+  let locked = false;
   let tripsDone = 0;
   const exitGains: number[] = [];
 
@@ -171,6 +177,7 @@ export function createStrategy(overrides: Partial<typeof P> = {}) {
     }
     if (equity > peakEquity) peakEquity = equity;
     if (peakEquity - equity > P.ddBrakeSol && slot >= pauseUntil) pauseUntil = slot + P.ddBrakePause;
+    if (equity >= P.lockHardSol || (peakEquity >= P.lockPeakSol && equity <= peakEquity - P.lockGiveBackSol)) locked = true;
 
     const orders: OrderInput[] = [];
     const cap = state.hello.caps.max_orders_per_batch;
@@ -225,7 +232,7 @@ export function createStrategy(overrides: Partial<typeof P> = {}) {
     const elapsed = slot - startSlot;
     const paceWant = (P.paceTrips * Math.min(elapsed, P.paceWindowSlots)) / P.paceWindowSlots;
     const behindPace = elapsed > 6000 && tripsDone + state.committedPositionCount() < paceWant;
-    const braked = slot < pauseUntil || equity < P.equityFloorSol;
+    const braked = locked || slot < pauseUntil || equity < P.equityFloorSol;
     if (braked && !behindPace) return orders;
     if (state.committedPositionCount() >= state.hello.caps.max_open_positions) return orders;
 

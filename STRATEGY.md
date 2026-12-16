@@ -25,12 +25,14 @@ churned negative in local testing; it exists so a quiet final window
 still clears the 20 round-trip-coin guardrail.
 
 ## Sizing and brakes
-Base stake 0.20 SOL, at most 3 tranches, adds only into a position
+Base stake 0.08 SOL, at most 2 tranches, adds only into a position
 already up 2-12% — never averaging down. One entry per mint, ever.
 Every order stays inside the harness cap of 1% of real reserve. A
-0.35 SOL drawdown from the equity peak pauses new entries for 1500
-slots; below 9.55 SOL equity new entries stop except half-size pace
-probes; five losing exits in a row pause entries for 800 slots.
+0.12 SOL drawdown from the equity peak pauses new entries for 1500
+slots; below 9.88 SOL equity new entries stop except half-size pace
+probes; three losing exits in a row pause entries for 800 slots. A
+profit lock stops new entries (pace probes excepted) once equity has
+peaked at 10.06 SOL and given back 0.03, or reached 10.15 SOL.
 
 ## Exits
 +45% take profit; trailing stop once up 18% (give back at most 12
