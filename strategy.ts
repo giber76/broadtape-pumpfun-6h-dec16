@@ -15,18 +15,22 @@
 // final window still needs >=20 round-trip coins.
 //
 // Sizing and brakes (what decides whether a good dev window survives a
-// different final window):
-//   - base stake 0.08 SOL, at most 2 tranches, adds only into a position
+// different final window; tightened in a second pass after stress copies
+// of the dev window lost a median 0.12 SOL at the original sizing):
+//   - base stake 0.06 SOL, at most 2 tranches, adds only into a position
 //     already up 2-12%, never averaging down; one entry per mint, ever;
+//   - washout pace probes are deliberately tiny (0.02-0.032 SOL before
+//     the half-size pace cut): they exist to keep the round-trip count,
+//     not to make money, and at full size they were the main bleed;
 //   - every order inside the harness cap of 1% of real reserve;
-//   - a 0.12 SOL drawdown from the equity peak pauses entries 1500 slots;
-//     below 9.88 SOL equity entries stop except half-size pace probes;
-//   - three losing exits in a row pause entries 800 slots;
+//   - a 0.05 SOL drawdown from the equity peak pauses entries 3000 slots;
+//     below 9.95 SOL equity entries stop except half-size pace probes;
+//   - two losing exits in a row pause entries 1500 slots;
 //   - profit lock: once equity peaked at 10.06 SOL, giving back 0.03
 //     (or reaching 10.15) locks in gains, pace probes only after that.
 //
 // Exits: +45% take profit, trailing stop once up 18% (give back at most
-// 12 points), -14% stop, flow-fade exit, 220-slot stale exit.
+// 12 points), -11% stop, flow-fade exit, 220-slot stale exit.
 //
 // Pure function of the batch stream: no clock, no randomness, no I/O, so
 // the two graded executions produce byte-identical action logs.
@@ -47,8 +51,8 @@ export const P = {
   minNetSol: 0.3,
   minBuyers: 4,
   maxSellShare: 0.4,
-  baseStake: 60_000_000n, // 0.06 SOL
-  strongStake: 100_000_000n, // 0.10 SOL when real reserve >= strongRealSol
+  baseStake: 20_000_000n, // 0.02 SOL washout probe (halved again at pace)
+  strongStake: 32_000_000n, // 0.032 SOL when real reserve >= strongRealSol
   strongRealSol: 20,
   maxTranches: 2,
   addGainMin: 0.02,
@@ -58,7 +62,7 @@ export const P = {
   takeProfit: 0.45,
   trailArm: 0.18,
   trailGiveBack: 0.12,
-  stopLoss: 0.14,
+  stopLoss: 0.11,
   maxHold: 220,
   fadeNetSol: -6,
   cooldown: 600,
@@ -67,11 +71,11 @@ export const P = {
   buySlipBps: 800,
   sellSlipBps: 10000,
   // brakes
-  ddBrakeSol: 0.12,
-  ddBrakePause: 1500,
-  equityFloorSol: 9.88,
-  lossStreak: 3,
-  lossStreakPause: 800,
+  ddBrakeSol: 0.05,
+  ddBrakePause: 3000,
+  equityFloorSol: 9.95,
+  lossStreak: 2,
+  lossStreakPause: 1500,
   lockPeakSol: 10.06, // once equity peaked here, giving back lockGiveBack locks in gains
   lockGiveBackSol: 0.03,
   lockHardSol: 10.15,
@@ -84,7 +88,7 @@ export const P = {
   tapeBuys: 30,
   tapeBuyers: 17,
   tapeFreshNetSol: 3,
-  tapeStake: 80_000_000n,
+  tapeStake: 60_000_000n, // 0.06 SOL
 };
 
 interface Tick { slot: number; price: number; realSol: number; isBuy: boolean; sol: number; user: string }
